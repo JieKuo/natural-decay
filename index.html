@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RC 靜電衰減模擬器</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&family=Roboto+Mono:wght@500&display=swap');
+        body { font-family: 'Noto Sans TC', sans-serif; }
+        
+        /* Particle Animation */
+        .electron {
+            position: absolute;
+            width: 8px;
+            height: 8px;
+            background-color: #fbbf24; /* Yellow-400 */
+            border-radius: 50%;
+            box-shadow: 0 0 6px #f59e0b;
+            transition: transform 0.1s linear;
+        }
+
+        .switch-arm {
+            transition: transform 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            transform-origin: 10% 50%;
+        }
+        
+        .switch-closed {
+            transform: rotate(25deg);
+        }
+    </style>
+</head>
+<body class="bg-slate-100 min-h-screen flex items-center justify-center p-4">
+
+    <div class="bg-white rounded-2xl shadow-xl w-full max-w-5xl overflow-hidden flex flex-col md:flex-row">
+        
+        <!-- Controls Panel -->
+        <div class="p-6 md:w-1/3 bg-slate-800 text-white flex flex-col gap-6">
+            <div>
+                <h1 class="text-2xl font-bold mb-2">自然衰減模擬</h1>
+                <p class="text-slate-400 text-xs mb-4">公式: V(t) = V₀ × e^(-t / RC)</p>
+            </div>
+
+            <!-- Material Selection -->
+            <div class="space-y-3">
+                <p class="text-sm font-bold text-slate-300">1. 選擇材料 (決定電阻 R)</p>
+                
+                <label class="flex items-center p-3 bg-slate-700 rounded-lg cursor-pointer border-2 border-transparent hover:border-blue-400 transition-all" onclick="setMaterial('metal')">
+                    <input type="radio" name="material" class="w-4 h-4 text-blue-500" checked>
+                    <div class="ml-3">
+                        <span class="block font-bold">金屬導體 (Metal)</span>
+                        <span class="block text-xs text-slate-400">R ≈ 0 (極小)</span>
+                    </div>
+                </label>
+
+                <label class="flex items-center p-3 bg-slate-700 rounded-lg cursor-pointer border-2 border-transparent hover:border-blue-400 transition-all" onclick="setMaterial('glass')">
+                    <input type="radio" name="material" class="w-4 h-4 text-blue-500">
+                    <div class="ml-3">
+                        <span class="block font-bold">半導體/防靜電材</span>
+                        <span class="block text-xs text-slate-400">R ≈ 10⁶~10⁹ Ω (中等)</span>
+                    </div>
+                </label>
+
+                <label class="flex items-center p-3 bg-slate-700 rounded-lg cursor-pointer border-2 border-transparent hover:border-red-400 transition-all" onclick="setMaterial('plastic')">
+                    <input type="radio" name="material" class="w-4 h-4 text-blue-500">
+                    <div class="ml-3">
+                        <span class="block font-bold text-red-300">塑膠絕緣體 (Plastic)</span>
+                        <span class="block text-xs text-slate-400">R ≈ ∞ (極大)</span>
+                    </div>
+                </label>
+            </div>
+
+            <!-- Action -->
+            <div class="mt-4 pt-4 border-t border-slate-700">
+                <p class="text-sm font-bold text-slate-300 mb-3">2. 操作</p>
+                <div class="flex gap-2">
+                    <button id="charge-btn" onclick="resetCharge()" class="flex-1 py-2 px-4 bg-slate-600 hover:bg-slate-500 rounded text-sm font-bold transition-colors">
+                        重置電荷
+                    </button>
+                    <button id="ground-btn" onclick="toggleGround()" class="flex-1 py-2 px-4 bg-green-600 hover:bg-green-500 rounded text-sm font-bold transition-colors shadow-lg shadow-green-900/20">
+                        連接接地 (Ground)
+                    </button>
+                </div>
+            </div>
+
+            <!-- Stats -->
+            <div class="mt-auto bg-slate-900/50 p-4 rounded-lg">
+                <div class="flex justify-between items-end">
+                    <span class="text-slate-400 text-sm">剩餘電壓</span>
+                    <span id="voltage-display" class="text-2xl font-mono text-blue-400">1000 V</span>
+                </div>
+                <div class="w-full bg-slate-700 h-2 mt-2 rounded-full overflow-hidden">
+                    <div id="voltage-bar" class="h-full bg-blue-500 w-full transition-all duration-100"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Visualization Panel -->
+        <div class="p-6 md:w-2/3 bg-slate-50 flex flex-col">
+            
+            <!-- Graphic Representation -->
+            <div class="relative h-64 bg-white border border-slate-200 rounded-xl mb-4 overflow-hidden flex items-center justify-center">
+                
+                <!-- Ground Wire System -->
+                <div class="absolute bottom-0 right-10 w-2 h-32 bg-gray-400"></div> <!-- Wire Vertical -->
+                <div class="absolute bottom-32 right-10 w-32 h-2 bg-gray-400"></div> <!-- Wire Horizontal -->
+                
+                <!-- Switch Graphic -->
+                <div class="absolute bottom-32 right-40 w-12 h-12 z-20">
+                    <!-- Base -->
+                    <div class="absolute bottom-0 left-0 w-2 h-4 bg-gray-600"></div>
+                    <div class="absolute bottom-0 right-0 w-2 h-4 bg-gray-600"></div>
+                    <!-- Arm -->
+                    <div id="switch-arm-visual" class="switch-arm absolute bottom-4 left-1 w-12 h-2 bg-gray-800 origin-left -rotate-45"></div>
+                </div>
+
+                <!-- Material Block -->
+                <div id="material-block" class="relative w-48 h-32 bg-gray-300 rounded-lg shadow-inner flex items-center justify-center z-10 border-4 border-slate-400 transition-colors duration-500">
+                    <span id="material-label" class="text-slate-500 font-bold select-none">Metal</span>
+                    
+                    <!-- Electrons Container -->
+                    <div id="electrons-container" class="absolute inset-0 overflow-hidden">
+                        <!-- Electrons injected by JS -->
+                    </div>
+                </div>
+                
+                <!-- Wire from material to switch -->
+                <div class="absolute bottom-32 right-[12.5rem] w-12 h-2 bg-gray-400 z-0"></div>
+
+            </div>
+
+            <!-- Chart -->
+            <div class="flex-1 bg-white border border-slate-200 rounded-xl p-2 relative">
+                <canvas id="decayChart"></canvas>
+            </div>
+            
+            <p class="text-xs text-center text-slate-400 mt-2">
+                注意：絕緣體放電極慢，圖表看似平坦其實仍在微量衰減。
+            </p>
+        </div>
+    </div>
+
+    <script>
+        // Config
+        const INITIAL_VOLTAGE = 1000;
+        let currentVoltage = INITIAL_VOLTAGE;
+        let isGrounded = false;
+        let materialType = 'metal'; // metal, glass, plastic
+        let animationFrameId;
+        let time = 0;
+        let particles = [];
+        
+        // Decay Rates (Simulated R value inverse)
+        // High number = fast decay
+        const DECAY_RATES = {
+            'metal': 0.2,      // Very fast
+            'glass': 0.01,     // Moderate
+            'plastic': 0.00001 // Extremely slow (effectively zero for visual)
+        };
+
+        const COLORS = {
+            'metal': '#cbd5e1', // Slate-300
+            'glass': '#93c5fd', // Blue-300
+            'plastic': '#fca5a5' // Red-300
+        };
+
+        // DOM Elements
+        const materialBlock = document.getElementById('material-block');
+        const materialLabel = document.getElementById('material-label');
+        const switchVisual = document.getElementById('switch-arm-visual');
+        const electronsContainer = document.getElementById('electrons-container');
+        const voltageDisplay = document.getElementById('voltage-display');
+        const voltageBar = document.getElementById('voltage-bar');
+        const groundBtn = document.getElementById('ground-btn');
+
+        // Chart Setup
+        const ctx = document.getElementById('decayChart').getContext('2d');
+        const chart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: Array.from({length: 100}, (_, i) => i),
+                datasets: [{
+                    label: '電壓 Voltage (V)',
+                    data: new Array(100).fill(null),
+                    borderColor: '#3b82f6',
+                    borderWidth: 2,
+                    tension: 0.4,
+                    pointRadius: 0
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: false,
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        max: 1050,
+                        title: { display: true, text: 'Voltage (V)' }
+                    },
+                    x: {
+                        display: false,
+                        title: { display: true, text: 'Time ->' }
+                    }
+                },
+                plugins: {
+                    legend: { display: false }
+                }
+            }
+        });
+
+        // Initialize Particles
+        function initParticles() {
+            electronsContainer.innerHTML = '';
+            particles = [];
+            for(let i=0; i<30; i++) {
+                const el = document.createElement('div');
+                el.className = 'electron';
+                // Random position inside block
+                const x = Math.random() * 180; 
+                const y = Math.random() * 110;
+                el.style.left = x + 'px';
+                el.style.top = y + 'px';
+                electronsContainer.appendChild(el);
+                particles.push({
+                    el: el,
+                    x: x,
+                    y: y,
+                    vx: (Math.random() - 0.5) * 2, // Jitter
+                    vy: (Math.random() - 0.5) * 2
+                });
+            }
+        }
+
+        function setMaterial(type) {
+            materialType = type;
+            resetCharge();
+            
+            // Visual updates
+            materialBlock.style.backgroundColor = COLORS[type];
+            materialBlock.style.borderColor = type === 'plastic' ? '#ef4444' : '#94a3b8';
+            
+            let label = '';
+            if(type === 'metal') label = '金屬 (Conductor)';
+            else if(type === 'glass') label = '防靜電 (Static Dissipative)';
+            else label = '塑膠 (Insulator)';
+            
+            materialLabel.textContent = label;
+            materialLabel.className = type === 'plastic' ? 'text-red-600 font-bold select-none' : 'text-slate-500 font-bold select-none';
+        }
+
+        function toggleGround() {
+            isGrounded = !isGrounded;
+            if(isGrounded) {
+                switchVisual.classList.add('switch-closed');
+                switchVisual.classList.remove('-rotate-45');
+                groundBtn.textContent = "斷開接地 (Disconnect)";
+                groundBtn.classList.replace('bg-green-600', 'bg-red-600');
+                groundBtn.classList.replace('hover:bg-green-500', 'hover:bg-red-500');
+            } else {
+                switchVisual.classList.remove('switch-closed');
+                switchVisual.classList.add('-rotate-45');
+                groundBtn.textContent = "連接接地 (Ground)";
+                groundBtn.classList.replace('bg-red-600', 'bg-green-600');
+                groundBtn.classList.replace('hover:bg-red-500', 'hover:bg-green-500');
+            }
+        }
+
+        function resetCharge() {
+            currentVoltage = INITIAL_VOLTAGE;
+            isGrounded = false;
+            switchVisual.classList.remove('switch-closed');
+            switchVisual.classList.add('-rotate-45');
+            groundBtn.textContent = "連接接地 (Ground)";
+            groundBtn.classList.replace('bg-red-600', 'bg-green-600');
+            
+            // Reset Chart
+            chart.data.datasets[0].data = new Array(100).fill(null);
+            chart.data.datasets[0].data[0] = INITIAL_VOLTAGE;
+            chart.update();
+            
+            // Reset particles
+            initParticles();
+            time = 0;
+            
+            updateDisplay();
+        }
+
+        function updateDisplay() {
+            voltageDisplay.textContent = Math.round(currentVoltage) + ' V';
+            voltageBar.style.width = (currentVoltage / INITIAL_VOLTAGE * 100) + '%';
+            
+            // Color change for danger
+            if(currentVoltage > 100) {
+                voltageDisplay.classList.remove('text-green-500');
+                voltageDisplay.classList.add('text-blue-400');
+                voltageBar.classList.remove('bg-green-500');
+                voltageBar.classList.add('bg-blue-500');
+            } else {
+                voltageDisplay.classList.add('text-green-500');
+                voltageDisplay.classList.remove('text-blue-400');
+                voltageBar.classList.add('bg-green-500');
+                voltageBar.classList.remove('bg-blue-500');
+            }
+        }
+
+        function loop() {
+            // Logic
+            if (isGrounded && currentVoltage > 0) {
+                const decay = DECAY_RATES[materialType];
+                currentVoltage = currentVoltage * (1 - decay);
+                
+                // Clamp close to zero
+                if(currentVoltage < 1) currentVoltage = 0;
+            }
+
+            // Chart Update (Scrolling)
+            if (isGrounded || time % 5 === 0) { // Update chart always, but visuals matter when running
+                const data = chart.data.datasets[0].data;
+                // Shift left
+                data.shift();
+                data.push(currentVoltage);
+                chart.update('none'); // 'none' mode for performance
+            }
+
+            // Particle Animation
+            particles.forEach(p => {
+                // If grounded and metal, flow to right
+                if (isGrounded && materialType === 'metal') {
+                    p.x += 15; // Fast flow
+                    p.y += (Math.random() - 0.5) * 5; // Jitter
+                    p.el.style.opacity = p.x > 200 ? 0 : 1; // Fade out as they leave
+                } 
+                else if (isGrounded && materialType === 'glass') {
+                    p.x += 1; // Slow flow
+                    p.y += (Math.random() - 0.5) * 2;
+                    p.el.style.opacity = Math.max(0, currentVoltage/1000); 
+                }
+                else {
+                    // Plastic or not grounded: vibrate in place (Trapped)
+                    const jitter = 1;
+                    p.x += (Math.random() - 0.5) * jitter;
+                    p.y += (Math.random() - 0.5) * jitter;
+                    
+                    // Keep in bounds
+                    if(p.x < 0) p.x = 0; if(p.x > 180) p.x = 180;
+                    if(p.y < 0) p.y = 0; if(p.y > 110) p.y = 110;
+                    
+                    p.el.style.opacity = 1;
+                }
+                
+                p.el.style.left = p.x + 'px';
+                p.el.style.top = p.y + 'px';
+            });
+
+            time++;
+            updateDisplay();
+            requestAnimationFrame(loop);
+        }
+
+        // Start
+        initParticles();
+        setMaterial('metal');
+        loop();
+
+    </script>
+</body>
+</html>
